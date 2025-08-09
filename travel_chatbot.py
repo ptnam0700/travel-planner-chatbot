@@ -167,6 +167,109 @@ def get_user_location() -> str:
     # Final fallback - return default location
     return "Location detection unavailable (using default): New York, USA"
 
+def extract_trip_details_from_prompt(prompt: str) -> dict:
+    """Extract trip planning details from user's natural language prompt."""
+    import re
+    from datetime import datetime, timedelta
+    
+    details = {
+        'destination': None,
+        'duration': None,
+        'start_date': None,
+        'budget': None,
+        'missing_fields': []
+    }
+    
+    prompt_lower = prompt.lower()
+    
+    # Extract destination (look for "to [destination]" patterns)
+    destination_patterns = [
+        r'to\s+([^,\s]+(?:\s+[^,\s]+)*?)(?:\s+starting|\s+for|\s+with|\s*,|$)',
+        r'visit\s+([^,\s]+(?:\s+[^,\s]+)*?)(?:\s+starting|\s+for|\s+with|\s*,|$)',
+        r'go\s+to\s+([^,\s]+(?:\s+[^,\s]+)*?)(?:\s+starting|\s+for|\s+with|\s*,|$)',
+    ]
+    
+    for pattern in destination_patterns:
+        match = re.search(pattern, prompt_lower)
+        if match:
+            details['destination'] = match.group(1).strip().title()
+            break
+    
+    # Extract duration (look for number + "day" patterns)
+    duration_patterns = [
+        r'(\d+)[\s-]*day',
+        r'(\d+)[\s-]*night',
+        r'for\s+(\d+)\s+day',
+    ]
+    
+    for pattern in duration_patterns:
+        match = re.search(pattern, prompt_lower)
+        if match:
+            details['duration'] = int(match.group(1))
+            break
+    
+    # Extract start date (look for various date patterns)
+    date_patterns = [
+        r'starting\s+(next\s+\w+)',
+        r'starting\s+(tomorrow)',
+        r'starting\s+(\w+\s+\d+)',
+        r'on\s+(\w+\s+\d+)',
+        r'(\w+\s+\d+(?:th|st|nd|rd)?)',
+    ]
+    
+    for pattern in date_patterns:
+        match = re.search(pattern, prompt_lower)
+        if match:
+            date_str = match.group(1).strip()
+            # Simple date parsing (you could make this more sophisticated)
+            if 'tomorrow' in date_str:
+                details['start_date'] = (datetime.now() + timedelta(days=1)).strftime('%Y-%m-%d')
+            elif 'next monday' in date_str:
+                # Calculate next Monday
+                today = datetime.now()
+                days_ahead = 0 - today.weekday()
+                if days_ahead <= 0:
+                    days_ahead += 7
+                details['start_date'] = (today + timedelta(days_ahead)).strftime('%Y-%m-%d')
+            else:
+                # For now, use a default future date
+                details['start_date'] = (datetime.now() + timedelta(days=7)).strftime('%Y-%m-%d')
+            break
+    
+    # Extract budget
+    budget_patterns = [
+        r'(low|budget|cheap)\s+budget',
+        r'(medium|mid|moderate)\s+budget',
+        r'(high|luxury|expensive)\s+budget',
+        r'budget\s+(low|medium|high)',
+    ]
+    
+    for pattern in budget_patterns:
+        match = re.search(pattern, prompt_lower)
+        if match:
+            budget_word = match.group(1)
+            if budget_word in ['low', 'budget', 'cheap']:
+                details['budget'] = 'low'
+            elif budget_word in ['medium', 'mid', 'moderate']:
+                details['budget'] = 'medium'
+            elif budget_word in ['high', 'luxury', 'expensive']:
+                details['budget'] = 'high'
+            break
+    
+    # Check for missing required fields
+    if not details['destination']:
+        details['missing_fields'].append('destination')
+    if not details['duration']:
+        details['missing_fields'].append('duration')
+    if not details['start_date']:
+        details['missing_fields'].append('start_date')
+    
+    # Set default budget if not specified
+    if not details['budget']:
+        details['budget'] = 'medium'  # Default budget
+    
+    return details
+
 def get_travel_distance_info(origin: str, destination: str) -> str:
     """Get travel information between origin and destination."""
     # Mock distance and travel time data
@@ -314,7 +417,16 @@ def execute_function(function_name: str, arguments: Dict[str, Any]) -> str:
 
 def main():
     st.title("✈️ Travel Planner Chatbot")
-    st.markdown("Ask me to help plan your trip! I can provide weather information, hotel recommendations, and activity suggestions.")
+    st.markdown("### 🌟 Get a detailed travel plan:")
+    st.markdown("**💬 Just tell me your travel plans** - I'll extract the details and create a comprehensive itinerary!")
+    st.markdown("👈 **Check the sidebar** for required information and examples")
+    
+    # Show example prompt if user clicked a button
+    if 'example_prompt' in st.session_state:
+        st.info(f"💡 **Try this example:** {st.session_state['example_prompt']}")
+        if st.button("❌ Clear Example"):
+            del st.session_state['example_prompt']
+            st.rerun()
     
     # Initialize session state
     if "messages" not in st.session_state:
@@ -332,9 +444,40 @@ def main():
             st.error("Please check your .env file has AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY")
             st.session_state.openai_client = None
     
-    # Sidebar with location and example queries
+    # Sidebar with trip planning checklist
     with st.sidebar:
-        st.markdown("### Location Settings")
+        st.markdown("### ✅ Trip Planning Checklist")
+        st.markdown("*Include these in your message for detailed plans*")
+        
+        # Checklist
+        st.markdown("**📍 Destination**")
+        st.markdown("↳ *Example: 'Plan a trip to **Paris, France**'*")
+        
+        st.markdown("**📅 Duration**")
+        st.markdown("↳ *Example: 'Plan a **5-day** trip'*")
+        
+        st.markdown("**🗓️ Start Date**")
+        st.markdown("↳ *Example: 'starting **August 15th**'*")
+        
+        st.markdown("**💰 Budget (optional)**")
+        st.markdown("↳ *Example: 'with **medium budget**'*")
+        
+        st.markdown("---")
+        st.markdown("### 💬 Complete Example:")
+        st.code("Plan a 5-day trip to Paris, France starting August 15th with medium budget")
+        
+        st.markdown("### 🎯 Quick Examples:")
+        if st.button("📋 Paris Example"):
+            st.session_state['example_prompt'] = "Plan a 5-day trip to Paris, France starting next Monday with medium budget"
+        
+        if st.button("📋 Tokyo Example"):
+            st.session_state['example_prompt'] = "Plan a 3-day trip to Tokyo, Japan starting August 20th with high budget"
+        
+        if st.button("📋 Simple Example"):
+            st.session_state['example_prompt'] = "Plan a 7-day trip to Barcelona starting tomorrow"
+        
+        st.markdown("---")
+        st.markdown("### 📍 Current Location")
         
         # Show current detected location
         if st.button("🔄 Detect My Location"):
@@ -348,7 +491,7 @@ def main():
                 st.success(f"📍 {location}")
         
         # Manual location override
-        manual_location = st.text_input("Override Location", placeholder="e.g., Paris, France")
+        manual_location = st.text_input("Override Current Location", placeholder="e.g., New York, USA")
         if manual_location:
             st.session_state['manual_location'] = manual_location
             st.success(f"📍 Manual Location: {manual_location}")
@@ -356,13 +499,6 @@ def main():
             if 'manual_location' in st.session_state:
                 del st.session_state['manual_location']
                 st.rerun()
-        
-        st.markdown("---")
-        st.markdown("### Example queries:")
-        st.markdown("- Plan a 3-day trip to Paris")
-        st.markdown("- What's the weather in Tokyo tomorrow?")
-        st.markdown("- Find medium budget hotels in New York")
-        st.markdown("- Suggest activities for 5 days in Barcelona")
         
         st.markdown("---")
         st.markdown("### Debug Logs")
@@ -395,6 +531,43 @@ def main():
             logger.error("❌ OpenAI client not configured")
             st.error("Please configure Azure OpenAI in your .env file.")
             return
+        
+        # Check if this is a detailed trip planning request
+        trip_planning_keywords = ["plan", "trip", "travel", "itinerary", "schedule", "visit", "go to"]
+        is_trip_planning = any(keyword in prompt.lower() for keyword in trip_planning_keywords)
+        
+        if is_trip_planning:
+            # Extract trip details from the user's message
+            trip_details = extract_trip_details_from_prompt(prompt)
+            logger.info(f"🔍 Extracted trip details: {trip_details}")
+            
+            # Check for missing required fields
+            if trip_details['missing_fields']:
+                missing = trip_details['missing_fields']
+                with st.chat_message("assistant"):
+                    st.markdown("🎯 **I need a bit more information to create your detailed travel plan!**")
+                    st.markdown(f"Your message: *'{prompt}'*")
+                    st.markdown("**Missing information:**")
+                    
+                    if 'destination' in missing:
+                        st.markdown("❌ **Destination** - Where do you want to go? (e.g., 'to Paris, France')")
+                    if 'duration' in missing:
+                        st.markdown("❌ **Duration** - How many days? (e.g., '5-day trip')")
+                    if 'start_date' in missing:
+                        st.markdown("❌ **Start Date** - When? (e.g., 'starting tomorrow' or 'starting August 15th')")
+                    
+                    st.markdown("**💡 Try rephrasing like this:**")
+                    example_dest = trip_details['destination'] or '[destination]'
+                    example_days = trip_details['duration'] or '[X]'
+                    example_date = 'starting [date]' if not trip_details['start_date'] else f"starting {trip_details['start_date']}"
+                    
+                    st.code(f"Plan a {example_days}-day trip to {example_dest} {example_date}")
+                    st.markdown("Then I can create your comprehensive travel plan! 🚀")
+                return
+            else:
+                # Store extracted details for use in system prompt
+                st.session_state['current_trip'] = trip_details
+                logger.info(f"✅ Complete trip details extracted and saved: {trip_details}")
             
         # Add user message to chat
         st.session_state.messages.append({"role": "user", "content": prompt})
@@ -405,26 +578,48 @@ def main():
         with st.chat_message("assistant"):
             with st.spinner("Planning your trip..."):
                 try:
+                    # Check if user has provided trip details
+                    trip_info = ""
+                    if 'current_trip' in st.session_state:
+                        details = st.session_state['current_trip']
+                        trip_info = f"""
+
+EXTRACTED TRIP DETAILS FROM USER MESSAGE:
+- Destination: {details['destination']}
+- Duration: {details['duration']} days
+- Start Date: {details['start_date']}
+- Budget Level: {details['budget']}
+
+Use these EXACT details for function calls instead of guessing parameters."""
+                    
                     # Prepare messages for OpenAI
                     messages = [
-                        {"role": "system", "content": """You are a travel planning assistant. You MUST call multiple functions simultaneously when planning trips.
+                        {"role": "system", "content": f"""You are a travel planning assistant. You MUST call multiple functions simultaneously when planning trips.
 
 AVAILABLE FUNCTIONS:
 1. get_user_location() - Get user's current location
-2. get_weather(location, date) - Get weather info
+2. get_weather(location, date) - Get weather info (use YYYY-MM-DD format)
 3. find_hotels(location, budget) - Find hotels ("low", "medium", "high" budget)
 4. suggest_activities(location, days) - Get activities for number of days
 5. get_travel_distance_info(origin, destination) - Get travel distance/time
 
+{trip_info}
+
 IMPORTANT: For trip planning requests, you MUST call ALL relevant functions in a SINGLE response. Do NOT call them one by one.
 
-Example for "Plan a 3-day trip to Paris":
+If user has provided trip details in the sidebar form, use those exact details for function calls:
+- Use the specified destination, duration, start_date, and budget
+- Call get_weather() with the destination and start_date
+- Call find_hotels() with the destination and budget level
+- Call suggest_activities() with destination and duration
+
+Example when trip details are provided:
 You MUST call these functions ALL AT ONCE:
 - get_user_location()
-- get_weather("Paris", "2024-08-10")  
-- find_hotels("Paris", "medium")
-- suggest_activities("Paris", 3)
-- get_travel_distance_info("user_location", "Paris")
+- get_weather("[destination]", "[start_date]")  
+- find_hotels("[destination]", "[budget]")
+- suggest_activities("[destination]", [duration])
+- get_travel_distance_info("user_location", "[destination]")
 
 ALWAYS call multiple functions together for complete travel information. Never call just one function when multiple are needed."""},
                     ] + st.session_state.messages
